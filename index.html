@@ -26,11 +26,35 @@
   .spin { width: 28px; height: 28px; border-radius: 50%; border: 3px solid #E6F0FF; border-top-color: var(--primary); animation: sp 1s linear infinite; }
   @keyframes sp { to { transform: rotate(360deg); } }
   .hidden { display: none !important; }
+  /* ---------- barcodescanner ---------- */
+  #scan { position: fixed; inset: 0; z-index: 5; background: #000; color: #fff; overflow: hidden; }
+  #scan video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  #sbox { position: absolute; left: 50%; top: 46%; width: min(86vw, 420px); height: min(30vh, 200px); transform: translate(-50%, -50%); border-radius: 18px;
+    box-shadow: 0 0 0 200vmax rgba(0, 0, 0, .5); border: 3px solid rgba(255, 255, 255, .9); transition: border-color .15s; }
+  #sbox.ok { border-color: #2ECC71; box-shadow: 0 0 0 200vmax rgba(0, 0, 0, .5), 0 0 0 6px rgba(46, 204, 113, .5); }
+  #sbox i { position: absolute; left: 6%; right: 6%; top: 50%; height: 2px; background: #FF4D4D; box-shadow: 0 0 10px #FF4D4D; animation: sl 1.6s ease-in-out infinite alternate; }
+  @keyframes sl { from { transform: translateY(-38px); } to { transform: translateY(38px); } }
+  #shead { position: absolute; left: 0; right: 0; top: 0; padding: calc(env(safe-area-inset-top) + 18px) 20px 0; text-align: center; }
+  #shead b { font-size: 20px; display: block; }
+  #shead span { color: #DCE6F5; font-size: 14px; }
+  #sbtns { position: absolute; left: 0; right: 0; bottom: 0; padding: 16px 16px calc(env(safe-area-inset-bottom) + 18px); display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+  #sbtns button, #serr button { background: rgba(255, 255, 255, .16); color: #fff; border: 1px solid rgba(255, 255, 255, .35); border-radius: 14px; padding: 13px 16px; font-size: 15px; font-weight: 800; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+  #sbtns #sclose { background: #fff; color: var(--text); border-color: #fff; }
+  #sbtns #storch.on { background: #FFD43B; color: #000; border-color: #FFD43B; }
+  #serr { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 28px; text-align: center; background: #0E2340; }
+  #serr p { margin: 0; color: #DCE6F5; line-height: 1.45; max-width: 340px; }
 </style>
 </head>
 <body>
 <div id="msg"><img src="icon-192.png" alt=""><div class="spin"></div></div>
 <iframe id="app" title="Mijn Diepvries" allow="clipboard-write; web-share" class="hidden"></iframe>
+<div id="scan" class="hidden" role="dialog" aria-label="Barcode scannen">
+  <video id="svideo" playsinline muted autoplay></video>
+  <div id="sbox"><i></i></div>
+  <div id="shead"><b>Scan de barcode</b><span>Houd de streepjes in het kader, ± 15 cm van de camera</span></div>
+  <div id="sbtns"><button id="storch" class="hidden">🔦 Lamp</button><button id="stype">⌨️ Nummer intypen</button><button id="sclose">Annuleren</button></div>
+  <div id="serr" class="hidden"><b style="font-size:20px">📷 Camera niet beschikbaar</b><p id="serrmsg"></p><button id="stype2">⌨️ Nummer intypen</button><button id="sclose2">Sluiten</button></div>
+</div>
 <script>
 'use strict';
 /* =====================================================================
@@ -70,13 +94,329 @@ function load() {
 }
 frame.addEventListener('load', function () { clearTimeout(loadTimer); msg.classList.add('hidden'); });
 
-/* De app (in het kader) geeft je persoonlijke link door na aanmaken/aansluiten */
+/* De app (in het kader) geeft je persoonlijke link door na aanmaken/aansluiten, en vraagt de camera voor de barcodescanner */
 window.addEventListener('message', function (e) {
   if (!TRUSTED_ORIGIN.test(e.origin)) return;
   var d = e.data || {};
   if (d.type === 'dv-token' && TOKEN_RE.test(d.token || '')) { setToken(d.token); load(); }
   else if (d.type === 'dv-leave') { setToken(''); load(); }
+  else if (d.type === 'dv-hello' && e.source) e.source.postMessage({ type: 'dv-caps', v: 1, scan: hasCamera() }, e.origin);
+  else if (d.type === 'dv-scan' && e.source) openScanner(e.source, e.origin, Number(d.id) || 0);
+  else if (d.type === 'dv-lookup' && e.source && /^(\d{8}|\d{13})$/.test(String(d.code))) offLookup(e.source, e.origin, d.id, String(d.code));
 });
+
+/* =====================================================================
+   Barcodescanner: de camera mag niet binnen Google Apps Script,
+   daarom scant deze pagina en geeft ze enkel het nummer door aan de app.
+   ===================================================================== */
+/* ================================================================
+   Kleine EAN-13 / EAN-8 / UPC-A barcodelezer (geen externe bestanden)
+   EAN.decode(gray, width, height, opts) → '5410013108009' of ''
+   gray = Uint8Array/Uint8ClampedArray met grijswaarden (0 = zwart)
+   ================================================================ */
+var EAN = (function () {
+  var L = [[3, 2, 1, 1], [2, 2, 2, 1], [2, 1, 2, 2], [1, 4, 1, 1], [1, 1, 3, 2], [1, 2, 3, 1], [1, 1, 1, 4], [1, 3, 1, 2], [1, 2, 1, 3], [3, 1, 1, 2]];
+  var G = L.map(function (r) { return r.slice().reverse(); });
+  var FIRST = [0x00, 0x0B, 0x0D, 0x0E, 0x13, 0x19, 0x1C, 0x15, 0x16, 0x1A];
+
+  function checksumOk(s) {
+    var sum = 0, n = s.length;
+    for (var i = 0; i < n - 1; i++) sum += Number(s[n - 2 - i]) * (i % 2 === 0 ? 3 : 1);
+    return (10 - sum % 10) % 10 === Number(s[n - 1]);
+  }
+
+  /* één lijn grijswaarden → afwisselende loopjes (wit/zwart) */
+  function runsOf(line) {
+    var n = line.length, i, sm = new Float32Array(n);
+    for (i = 0; i < n; i++) sm[i] = (line[i > 0 ? i - 1 : 0] + 2 * line[i] + line[i < n - 1 ? i + 1 : n - 1]) / 4;
+    var pre = new Float64Array(n + 1);
+    for (i = 0; i < n; i++) pre[i + 1] = pre[i] + sm[i];
+    var mn = 255, mx = 0;
+    for (i = 0; i < n; i++) { if (sm[i] < mn) mn = sm[i]; if (sm[i] > mx) mx = sm[i]; }
+    if (mx - mn < 28) return null;
+    var w = Math.max(8, Math.round(n / 12)), hyst = (mx - mn) * 0.04;
+    var black = false, runs = [], colors = [], len = 0;
+    for (i = 0; i < n; i++) {
+      var a = Math.max(0, i - w), b = Math.min(n, i + w + 1), mean = (pre[b] - pre[a]) / (b - a);
+      var t = (mean + (mn + mx) / 2) / 2; // lokaal gemiddelde, licht naar het midden getrokken
+      var nb = black ? sm[i] < t + hyst : sm[i] < t - hyst;
+      if (i === 0) { black = nb; len = 1; continue; }
+      if (nb === black) len++;
+      else { runs.push(len); colors.push(black); black = nb; len = 1; }
+    }
+    runs.push(len); colors.push(black);
+    // subpixel: niet nodig voor EAN bij ≥ 1,5 px per module
+    return { runs: runs, black: colors };
+  }
+
+  /* tweede methode: randen zoeken (helling van licht naar donker), werkt beter bij onscherpe beelden */
+  function runsEdges(line0) {
+    // 2× bijschalen (kubisch) zodat ook smalle streepjes (±1,5 px) een eigen rand krijgen
+    var n0 = line0.length, n = n0 * 2, i, line = new Float32Array(n);
+    for (i = 0; i < n0; i++) {
+      var p0 = line0[i > 0 ? i - 1 : 0], p1 = line0[i], p2 = line0[i < n0 - 1 ? i + 1 : n0 - 1], p3 = line0[i < n0 - 2 ? i + 2 : n0 - 1];
+      line[2 * i] = p1; line[2 * i + 1] = (-p0 + 9 * p1 + 9 * p2 - p3) / 16;
+    }
+    var sm = new Float32Array(n);
+    for (i = 0; i < n; i++) sm[i] = (line[i > 0 ? i - 1 : 0] + 2 * line[i] + line[i < n - 1 ? i + 1 : n - 1]) / 4;
+    var mn = 255, mx = 0;
+    for (i = 0; i < n; i++) { if (sm[i] < mn) mn = sm[i]; if (sm[i] > mx) mx = sm[i]; }
+    if (mx - mn < 28) return null;
+    var thr = (mx - mn) * 0.06, edges = [], sign = [];
+    for (i = 1; i < n - 2; i++) {
+      var g0 = sm[i] - sm[i - 1], g1 = sm[i + 1] - sm[i], g2 = sm[i + 2] - sm[i + 1];
+      if (Math.abs(g1) < thr) continue;
+      if (!((g1 > 0 && g1 >= g0 && g1 > g2) || (g1 < 0 && g1 <= g0 && g1 < g2))) continue;
+      var den = g0 - 2 * g1 + g2, off = den ? (g0 - g2) / (2 * den) : 0;
+      if (off > 0.5) off = 0.5; if (off < -0.5) off = -0.5;
+      var pos = (i + 0.5 + off) / 2, s = g1 > 0 ? 1 : -1;
+      if (sign.length && sign[sign.length - 1] === s) {
+        if (Math.abs(g1) > Math.abs(edges[edges.length - 1].g)) edges[edges.length - 1] = { p: pos, g: g1 };
+        continue;
+      }
+      edges.push({ p: pos, g: g1 }); sign.push(s);
+    }
+    if (edges.length < 20) return null;
+    var runs = [edges[0].p], colors = [sign[0] > 0];
+    for (i = 1; i < edges.length; i++) { runs.push(edges[i].p - edges[i - 1].p); colors.push(sign[i] > 0); }
+    runs.push(n0 - edges[edges.length - 1].p); colors.push(sign[sign.length - 1] < 0);
+    return { runs: runs, black: colors };
+  }
+
+  function matchDigit(r, k, delta, pats) {
+    // r[k..k+3] beginnend met wit (links) of zwart (rechts); delta = hoeveel balken "uitlopen"
+    var t = r[k] + r[k + 1] + r[k + 2] + r[k + 3];
+    if (!t) return null;
+    var u = t / 7, best = -1, bestV = 1e9, second = 1e9;
+    for (var p = 0; p < pats.length; p++) {
+      var pat = pats[p].w, v = 0, worst = 0;
+      for (var j = 0; j < 4; j++) {
+        var x = r[k + j] + (pats[p].startBar ? (j % 2 === 0 ? -delta : delta) : (j % 2 === 0 ? delta : -delta));
+        var d = Math.abs(x / u - pat[j]);
+        v += d; if (d > worst) worst = d;
+      }
+      if (worst > 0.85) continue;
+      if (v < bestV) { second = bestV; bestV = v; best = p; } else if (v < second) second = v;
+    }
+    if (best < 0 || bestV > 2.2) return null;
+    return { p: best, v: bestV };
+  }
+  var LEFT = [], RIGHT = [];
+  for (var d = 0; d < 10; d++) { LEFT.push({ w: L[d], d: d, g: 0, startBar: false }); }
+  for (d = 0; d < 10; d++) { LEFT.push({ w: G[d], d: d, g: 1, startBar: false }); }
+  for (d = 0; d < 10; d++) { RIGHT.push({ w: L[d], d: d, g: 0, startBar: true }); }
+  var LEFT_L = LEFT.slice(0, 10);
+
+  function near(x, m, tol) { return x > m * (1 - tol) && x < m * (1 + tol); }
+
+  /* probeer op loopje i (zwart) een EAN te lezen */
+  function tryAt(R, B, i, digits) {
+    var half = digits === 13 ? 6 : 4, need = 3 + half * 4 + 5 + half * 4 + 3;
+    if (i + need > R.length || i < 1) return '';
+    var g1 = R[i], g2 = R[i + 1], g3 = R[i + 2], gsum = g1 + g2 + g3, m = gsum / 3;
+    if (!near(g1, m, 0.6) || !near(g2, m, 0.6) || !near(g3, m, 0.6)) return '';
+    if (R[i - 1] < m * 4) return ''; // stille zone links
+    var delta = ((g1 + g3) / 2 - g2) / 2; // balken lopen uit door onscherpte
+    var k = i + 3, out = '', par = 0, v = 0, j, x;
+    for (j = 0; j < half; j++, k += 4) {
+      x = matchDigit(R, k, delta, digits === 13 ? LEFT : LEFT_L);
+      if (!x) return '';
+      var pat = (digits === 13 ? LEFT : LEFT_L)[x.p];
+      out += pat.d; par = (par << 1) | pat.g; v += x.v;
+    }
+    // middengeleider: wit zwart wit zwart wit, elk ±1 module
+    var midW = R[k] + R[k + 1] + R[k + 2] + R[k + 3] + R[k + 4];
+    var leftW = 0; for (j = i; j < k; j++) leftW += R[j];
+    var mod = leftW / (3 + half * 7);
+    if (!near(midW, mod * 5, 0.45)) return '';
+    k += 5;
+    for (j = 0; j < half; j++, k += 4) {
+      x = matchDigit(R, k, delta, RIGHT);
+      if (!x) return '';
+      out += RIGHT[x.p].d; v += x.v;
+    }
+    var endW = R[k] + R[k + 1] + R[k + 2];
+    if (!near(endW, mod * 3, 0.55)) return '';
+    if (k + 3 < R.length && R[k + 3] < mod * 3) return ''; // stille zone rechts
+    if (digits === 13) {
+      var first = FIRST.indexOf(par);
+      if (first < 0) return '';
+      out = first + out;
+    } else if (par !== 0) return '';
+    return checksumOk(out) ? out : '';
+  }
+
+  function scanRuns(rr) {
+    if (!rr) return '';
+    var R = rr.runs, B = rr.black;
+    for (var i = 1; i < R.length - 40; i++) {
+      if (!B[i]) continue;
+      var c = tryAt(R, B, i, 13) || tryAt(R, B, i, 8);
+      if (c) return c;
+    }
+    return '';
+  }
+  function decodeLine(line) { return scanRuns(runsOf(line)) || scanRuns(runsEdges(line)); }
+
+  function decode(gray, W, H, opts) {
+    opts = opts || {};
+    api.hits = 0;
+    var lines = opts.lines || 24, band = opts.band == null ? 0.6 : opts.band, found = {}, best = '', bestN = 0;
+    var row = new Uint8Array(W), rev = new Uint8Array(W), col = new Uint8Array(H), crev = new Uint8Array(H);
+    function hit(c) { if (!c) return; found[c] = (found[c] || 0) + 1; if (found[c] > bestN) { bestN = found[c]; best = c; } }
+    var y0 = Math.round(H * (1 - band) / 2), y1 = Math.round(H * (1 + band) / 2), x, y, n;
+    for (n = 0; n < lines; n++) {
+      y = Math.round(y0 + (y1 - y0) * (n + 0.5) / lines);
+      for (x = 0; x < W; x++) { row[x] = gray[y * W + x]; rev[W - 1 - x] = row[x]; }
+      hit(decodeLine(row)); hit(decodeLine(rev));
+      if (opts.quick && bestN >= 2) { api.hits = bestN; return best; }
+    }
+    if (opts.columns !== false) {
+      var x0 = Math.round(W * (1 - band) / 2), x1 = Math.round(W * (1 + band) / 2), clines = Math.max(6, Math.round(lines / 2));
+      for (n = 0; n < clines; n++) {
+        x = Math.round(x0 + (x1 - x0) * (n + 0.5) / clines);
+        for (y = 0; y < H; y++) { col[y] = gray[y * W + x]; crev[H - 1 - y] = col[y]; }
+        hit(decodeLine(col)); hit(decodeLine(crev));
+      }
+    }
+    api.hits = bestN;
+    if (!best) return '';
+    // bij twijfel (twee verschillende codes) de meest gelezen nemen
+    return (opts.minHits && bestN < opts.minHits) ? '' : best;
+  }
+
+  /* RGBA (canvas) → grijs */
+  function gray(rgba, W, H) {
+    var g = new Uint8Array(W * H);
+    for (var i = 0, j = 0; i < g.length; i++, j += 4) g[i] = (rgba[j] * 77 + rgba[j + 1] * 150 + rgba[j + 2] * 29) >> 8;
+    return g;
+  }
+
+  var api = { decode: decode, decodeLine: decodeLine, gray: gray, checksumOk: checksumOk, hits: 0 };
+  return api;
+})();
+
+/* productnaam opzoeken in Open Food Facts (als dat vanuit de app zelf niet lukt) */
+var OFF_FIELDS = 'product_name,product_name_nl,product_name_fr,product_name_en,generic_name_nl,generic_name,brands,quantity,categories,categories_tags';
+function offLookup(src, origin, id, code) {
+  var reply = function (p) { try { src.postMessage({ type: 'dv-lookup-result', id: id, product: p }, origin); } catch (e) {} };
+  fetch('https://world.openfoodfacts.org/api/v2/product/' + code + '.json?fields=' + OFF_FIELDS, { credentials: 'omit' })
+    .then(function (r) { return r.json(); })
+    .then(function (j) {
+      var p = j && j.status === 1 && j.product, o = null;
+      if (p) { o = {}; OFF_FIELDS.split(',').forEach(function (k) { var v = p[k]; if (typeof v === 'string') o[k] = v.slice(0, 500); else if (Array.isArray(v)) o[k] = v.filter(function (x) { return typeof x === 'string'; }).slice(0, 40); }); }
+      reply(o);
+    }).catch(function () { reply(null); });
+}
+function hasCamera() { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia); }
+var S = { on: false, src: null, origin: '', id: 0, stream: null, timer: 0, det: null, last: '', pushed: false, reply: null, busy: false, n: 0, torch: false };
+var sEl = document.getElementById('scan'), sVideo = document.getElementById('svideo'), sBox = document.getElementById('sbox'), sCanvas = document.createElement('canvas'), sCtx = null;
+function $id(x) { return document.getElementById(x); }
+function sSend(msg) { try { if (S.src) S.src.postMessage(msg, S.origin); } catch (e) {} }
+function stopStream() {
+  clearTimeout(S.timer); S.timer = 0;
+  if (S.stream) S.stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+  S.stream = null; sVideo.srcObject = null;
+}
+function openScanner(src, origin, id) {
+  if (S.on) { stopStream(); }
+  S.on = true; S.src = src; S.origin = origin; S.id = id; S.last = ''; S.reply = null; S.n = 0; S.torch = false;
+  sBox.classList.remove('ok'); $id('serr').classList.add('hidden'); $id('storch').classList.add('hidden'); $id('storch').classList.remove('on');
+  sEl.classList.remove('hidden');
+  if (!S.pushed) { try { history.pushState({ dvscan: 1 }, ''); S.pushed = true; } catch (e) {} }
+  if (!hasCamera()) return sError('Je browser geeft geen toegang tot de camera. Typ het nummer onder de barcode in.');
+  if (!S.det && 'BarcodeDetector' in window) {
+    try {
+      BarcodeDetector.getSupportedFormats().then(function (f) {
+        var want = ['ean_13', 'ean_8', 'upc_a', 'upc_e'].filter(function (x) { return f.indexOf(x) >= 0; });
+        if (want.length) S.det = new BarcodeDetector({ formats: want });
+      }).catch(function () {});
+    } catch (e) {}
+  }
+  navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } }).then(function (st) {
+    if (!S.on) { st.getTracks().forEach(function (t) { t.stop(); }); return; }
+    S.stream = st; sVideo.srcObject = st;
+    var p = sVideo.play(); if (p && p.catch) p.catch(function () {});
+    var tr = st.getVideoTracks()[0], caps = {};
+    try { caps = tr.getCapabilities ? tr.getCapabilities() : {}; } catch (e) {}
+    if (caps.torch) $id('storch').classList.remove('hidden');
+    var adv = [];
+    if (caps.focusMode && caps.focusMode.indexOf('continuous') >= 0) adv.push({ focusMode: 'continuous' });
+    if (caps.zoom && caps.zoom.max >= 1.5) adv.push({ zoom: 1.5 }); // iets inzoomen: scherper bij ± 15 cm
+    if (adv.length) tr.applyConstraints({ advanced: adv }).catch(function () {});
+    S.timer = setTimeout(scanTick, 300);
+  }).catch(function (e) {
+    var n = e && e.name;
+    sError(n === 'NotAllowedError' || n === 'SecurityError'
+      ? 'Mijn Diepvries mag de camera niet gebruiken. Sta de camera toe in de instellingen van je gsm of browser (bij deze app) en probeer opnieuw.'
+      : n === 'NotFoundError' ? 'Er is geen camera gevonden.' : 'De camera kon niet starten (' + (n || 'onbekend') + ').');
+  });
+}
+function sError(msg) { stopStream(); $id('serrmsg').textContent = msg; $id('serr').classList.remove('hidden'); }
+function normCode(c) { c = String(c || '').replace(/\D/g, ''); return c.length === 12 ? '0' + c : c; }
+function scanTick() {
+  S.timer = 0;
+  if (!S.on || !S.stream) return;
+  var vw = sVideo.videoWidth, vh = sVideo.videoHeight;
+  if (!vw || !vh || S.busy) { S.timer = setTimeout(scanTick, 120); return; }
+  S.n++;
+  // het zichtbare kader omrekenen naar camerapixels (video is "cover" geschaald)
+  var sw = sEl.clientWidth, sh = sEl.clientHeight, sc = Math.max(sw / vw, sh / vh), r = sBox.getBoundingClientRect();
+  var cw = Math.min(vw, r.width * 1.15 / sc), ch = Math.min(vh, r.height * 1.3 / sc);
+  var cx = vw / 2 + (r.left + r.width / 2 - sw / 2) / sc, cy = vh / 2 + (r.top + r.height / 2 - sh / 2) / sc;
+  var x0 = Math.max(0, Math.round(cx - cw / 2)), y0 = Math.max(0, Math.round(cy - ch / 2));
+  cw = Math.min(vw - x0, Math.round(cw)); ch = Math.min(vh - y0, Math.round(ch));
+  var k = Math.min(1, 1280 / cw), W = Math.max(1, Math.round(cw * k)), H = Math.max(1, Math.round(ch * k));
+  if (sCanvas.width !== W || sCanvas.height !== H) { sCanvas.width = W; sCanvas.height = H; sCtx = null; }
+  sCtx = sCtx || sCanvas.getContext('2d', { willReadFrequently: true });
+  var own = '';
+  try {
+    sCtx.drawImage(sVideo, x0, y0, cw, ch, 0, 0, W, H);
+    if (!S.det || S.n % 2 === 0) {
+      var g = EAN.gray(sCtx.getImageData(0, 0, W, H).data, W, H);
+      own = EAN.decode(g, W, H, { lines: 18, band: 0.9, quick: true });
+      if (own && (EAN.hits >= 2 || own === S.last)) return sFound(own);
+      if (own) S.last = own;
+    }
+  } catch (e) {}
+  if (S.det) {
+    S.busy = true;
+    S.det.detect(sCanvas).then(function (res) {
+      S.busy = false;
+      var c = res && res[0] && normCode(res[0].rawValue);
+      if (S.on && c && /^(\d{8}|\d{13})$/.test(c)) return sFound(c);
+      if (S.on && !S.timer) S.timer = setTimeout(scanTick, 90);
+    }, function () { S.busy = false; S.det = null; if (S.on && !S.timer) S.timer = setTimeout(scanTick, 90); });
+  } else S.timer = setTimeout(scanTick, 90);
+}
+function sFound(code) {
+  if (!S.on) return;
+  sBox.classList.add('ok');
+  try { if (navigator.vibrate) navigator.vibrate(60); } catch (e) {}
+  closeScanner({ type: 'dv-scan-result', id: S.id, code: code }, 250);
+}
+function closeScanner(reply, delay) {
+  if (!S.on) return;
+  S.on = false; stopStream();
+  setTimeout(function () {
+    sEl.classList.add('hidden');
+    // eerst onze eigen stap uit de geschiedenis halen, dan pas antwoorden (anders botst het met de terug-knop van de app)
+    if (S.pushed) { S.reply = reply; S.pushed = false; history.back(); setTimeout(function () { if (S.reply) { sSend(S.reply); S.reply = null; } }, 600); }
+    else sSend(reply);
+  }, delay || 0);
+}
+window.addEventListener('popstate', function () {
+  if (S.reply) { var r = S.reply; S.reply = null; sSend(r); return; }
+  if (S.on) { S.pushed = false; closeScanner({ type: 'dv-scan-result', id: S.id, cancel: true }); } // terug-knop = annuleren
+});
+$id('sclose').onclick = $id('sclose2').onclick = function () { closeScanner({ type: 'dv-scan-result', id: S.id, cancel: true }); };
+$id('stype').onclick = $id('stype2').onclick = function () { closeScanner({ type: 'dv-scan-result', id: S.id, manual: true }); };
+$id('storch').onclick = function () {
+  var tr = S.stream && S.stream.getVideoTracks()[0]; if (!tr) return;
+  S.torch = !S.torch; this.classList.toggle('on', S.torch);
+  tr.applyConstraints({ advanced: [{ torch: S.torch }] }).catch(function () {});
+};
+document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden' && S.on) closeScanner({ type: 'dv-scan-result', id: S.id, cancel: true }); });
 
 /* Geopend via een persoonlijke link (…/?t=…)? Dan bewaren en de link uit de adresbalk halen */
 (function () {
