@@ -15,6 +15,8 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <style>
   :root { --bg: #F4F8FF; --primary: #1E6FD9; --text: #0E2340; --muted: #5B708F; }
+  @media (prefers-color-scheme: dark) { :root:not(.light) { --bg: #0D1522; --text: #E5EDF8; --muted: #93A6C3; } }
+  :root.dark { --bg: #0D1522; --text: #E5EDF8; --muted: #93A6C3; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; }
   #app { position: fixed; top: env(safe-area-inset-top); left: 0; right: 0; bottom: 0; width: 100%; height: calc(100% - env(safe-area-inset-top)); border: 0; background: var(--bg); }
@@ -39,7 +41,7 @@
   #shead span { color: #DCE6F5; font-size: 14px; }
   #sbtns { position: absolute; left: 0; right: 0; bottom: 0; padding: 16px 16px calc(env(safe-area-inset-bottom) + 18px); display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
   #sbtns button, #serr button { background: rgba(255, 255, 255, .16); color: #fff; border: 1px solid rgba(255, 255, 255, .35); border-radius: 14px; padding: 13px 16px; font-size: 15px; font-weight: 800; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
-  #sbtns #sclose { background: #fff; color: var(--text); border-color: #fff; }
+  #sbtns #sclose { background: #fff; color: #0E2340; border-color: #fff; }
   #sbtns #storch.on { background: #FFD43B; color: #000; border-color: #FFD43B; }
   #serr { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 28px; text-align: center; background: #0E2340; }
   #serr p { margin: 0; color: #DCE6F5; line-height: 1.45; max-width: 340px; }
@@ -100,6 +102,7 @@ window.addEventListener('message', function (e) {
   var d = e.data || {};
   if (d.type === 'dv-token' && TOKEN_RE.test(d.token || '')) { setToken(d.token); load(); }
   else if (d.type === 'dv-leave') { setToken(''); load(); }
+  else if (d.type === 'dv-theme') setDark(!!d.dark, true);
   else if (d.type === 'dv-hello' && e.source) e.source.postMessage({ type: 'dv-caps', v: 1, scan: hasCamera() }, e.origin);
   else if (d.type === 'dv-scan' && e.source) openScanner(e.source, e.origin, Number(d.id) || 0);
   else if (d.type === 'dv-lookup' && e.source && /^(\d{8}|\d{13})$/.test(String(d.code))) offLookup(e.source, e.origin, d.id, String(d.code));
@@ -308,6 +311,13 @@ function offLookup(src, origin, id, code) {
       reply(o);
     }).catch(function () { reply(null); });
 }
+/* donkere modus van de app overnemen (achtergrond + statusbalk) */
+function setDark(dark, remember) {
+  document.documentElement.className = dark ? 'dark' : 'light';
+  var m = document.querySelector('meta[name="theme-color"]'); if (m) m.setAttribute('content', dark ? '#0D1522' : '#F4F8FF');
+  if (remember) { try { localStorage.setItem('diepvries-dark', dark ? '1' : '0'); } catch (e) {} }
+}
+(function () { var v = null; try { v = localStorage.getItem('diepvries-dark'); } catch (e) {} if (v === '1' || v === '0') setDark(v === '1', false); })();
 function hasCamera() { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia); }
 var S = { on: false, src: null, origin: '', id: 0, stream: null, timer: 0, det: null, last: '', pushed: false, reply: null, busy: false, n: 0, torch: false };
 var sEl = document.getElementById('scan'), sVideo = document.getElementById('svideo'), sBox = document.getElementById('sbox'), sCanvas = document.createElement('canvas'), sCtx = null;
