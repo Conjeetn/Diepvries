@@ -1,7 +1,7 @@
-/* Mijn Diepvries — service worker
+/* Ons Kot — service worker
    Bewaart enkel het "omhulsel" (deze pagina + iconen), zodat de app snel opent.
    De gegevens zelf komen altijd rechtstreeks van Google. */
-var CACHE = 'diepvries-v1';
+var CACHE = 'onskot-v2';
 var SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'];
 
 self.addEventListener('install', function (e) {

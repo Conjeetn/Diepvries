@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
-<title>Mijn Diepvries</title>
+<title>Ons Kot</title>
 <meta name="description" content="Weet altijd wat er in je diepvries zit — samen met je partner.">
 <meta name="theme-color" content="#F4F8FF">
 <link rel="manifest" href="manifest.webmanifest">
@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Diepvries">
+<meta name="apple-mobile-web-app-title" content="Ons Kot">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <style>
   :root { --bg: #F4F8FF; --primary: #1E6FD9; --text: #0E2340; --muted: #5B708F; }
@@ -47,7 +47,7 @@
 </head>
 <body>
 <div id="msg"><img src="icon-192.png" alt=""><div class="spin"></div></div>
-<iframe id="app" title="Mijn Diepvries" allow="clipboard-write; web-share" class="hidden"></iframe>
+<iframe id="app" title="Ons Kot" allow="clipboard-write; web-share" class="hidden"></iframe>
 <div id="scan" class="hidden" role="dialog" aria-label="Barcode scannen">
   <video id="svideo" playsinline muted autoplay></video>
   <div id="sbox"><i></i></div>
@@ -80,7 +80,7 @@ function load() {
     return;
   }
   if (!navigator.onLine) {
-    show('<b>Geen verbinding</b><p>Mijn Diepvries heeft internet nodig om je diepvries te openen.</p><button onclick="load()">Opnieuw proberen</button>');
+    show('<b>Geen verbinding</b><p>Ons Kot heeft internet nodig om je diepvries en voorraad te openen.</p><button onclick="load()">Opnieuw proberen</button>');
     return;
   }
   show('<div class="spin"></div>');
@@ -348,7 +348,7 @@ function openScanner(src, origin, id) {
   }).catch(function (e) {
     var n = e && e.name;
     sError(n === 'NotAllowedError' || n === 'SecurityError'
-      ? 'Mijn Diepvries mag de camera niet gebruiken. Sta de camera toe in de instellingen van je gsm of browser (bij deze app) en probeer opnieuw.'
+      ? 'Ons Kot mag de camera niet gebruiken. Sta de camera toe in de instellingen van je gsm of browser (bij deze app) en probeer opnieuw.'
       : n === 'NotFoundError' ? 'Er is geen camera gevonden.' : 'De camera kon niet starten (' + (n || 'onbekend') + ').');
   });
 }
