@@ -96,6 +96,16 @@ function load() {
 }
 frame.addEventListener('load', function () { clearTimeout(loadTimer); msg.classList.add('hidden'); });
 
+/* Winkelmodus: scherm aan laten (kan niet vanuit het Google-kader zelf) */
+var wake = { on: false, lock: null };
+function wakeSet(on) {
+  wake.on = on;
+  if (!on) { if (wake.lock) { try { wake.lock.release(); } catch (e) {} wake.lock = null; } return; }
+  if (wake.lock || !('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
+  navigator.wakeLock.request('screen').then(function (l) { wake.lock = l; l.addEventListener('release', function () { wake.lock = null; }); if (!wake.on) l.release(); }, function () {});
+}
+document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible' && wake.on) wakeSet(true); });
+
 /* De app (in het kader) geeft je persoonlijke link door na aanmaken/aansluiten, en vraagt de camera voor de barcodescanner */
 window.addEventListener('message', function (e) {
   if (!TRUSTED_ORIGIN.test(e.origin)) return;
@@ -103,7 +113,8 @@ window.addEventListener('message', function (e) {
   if (d.type === 'dv-token' && TOKEN_RE.test(d.token || '')) { setToken(d.token); load(); }
   else if (d.type === 'dv-leave') { setToken(''); load(); }
   else if (d.type === 'dv-theme') setDark(!!d.dark, true);
-  else if (d.type === 'dv-hello' && e.source) e.source.postMessage({ type: 'dv-caps', v: 1, scan: hasCamera() }, e.origin);
+  else if (d.type === 'dv-hello' && e.source) e.source.postMessage({ type: 'dv-caps', v: 1, scan: hasCamera(), wake: 'wakeLock' in navigator }, e.origin);
+  else if (d.type === 'dv-wake') wakeSet(!!d.on);
   else if (d.type === 'dv-scan' && e.source) openScanner(e.source, e.origin, Number(d.id) || 0);
   else if (d.type === 'dv-lookup' && e.source && /^(\d{8}|\d{13})$/.test(String(d.code))) offLookup(e.source, e.origin, d.id, String(d.code));
 });
